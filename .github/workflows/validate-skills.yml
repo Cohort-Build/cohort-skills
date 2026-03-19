@@ -1,0 +1,85 @@
+name: Validate Skill Definitions
+
+on:
+  pull_request:
+    paths:
+      - '**/*.md'
+      - '!README.md'
+      - '!.github/**'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate skill structure
+        run: |
+          ERRORS=0
+
+          for file in $(git diff --name-only --diff-filter=ACM origin/main... -- '*.md' | grep -v README.md | grep -v '.github/'); do
+            echo "Validating: $file"
+
+            # Check required sections
+            for section in "## Metadata" "## Trigger" "## Description" "## Phases" "## Handoff on Completion"; do
+              if ! grep -q "^${section}" "$file"; then
+                echo "  ERROR: Missing section: $section"
+                ERRORS=$((ERRORS + 1))
+              fi
+            done
+
+            # Check metadata has required fields
+            for field in "id:" "display_name:" "version:" "layer:" "roles:" "surfaces:"; do
+              if ! grep -q "$field" "$file"; then
+                echo "  ERROR: Missing metadata field: $field"
+                ERRORS=$((ERRORS + 1))
+              fi
+            done
+
+            # Check trigger has required fields
+            if ! grep -q "slash_command:" "$file"; then
+              echo "  ERROR: Missing trigger field: slash_command"
+              ERRORS=$((ERRORS + 1))
+            fi
+
+            # Check at least one phase exists
+            if ! grep -q "^### Phase" "$file"; then
+              echo "  ERROR: No phases defined"
+              ERRORS=$((ERRORS + 1))
+            fi
+
+            # Check phase types are valid
+            for phase_line in $(grep "^### Phase" "$file"); do
+              phase_type=$(echo "$phase_line" | grep -oP '\((\w+)\)' | tr -d '()')
+              if [ -n "$phase_type" ]; then
+                case "$phase_type" in
+                  Question|Working|Review|Whiteboard) ;;
+                  *) echo "  ERROR: Invalid phase type: $phase_type"; ERRORS=$((ERRORS + 1)) ;;
+                esac
+              fi
+            done
+
+            # Check layer is valid
+            layer=$(grep "layer:" "$file" | head -1 | sed 's/.*layer:\s*//' | tr -d ' ')
+            case "$layer" in
+              Universal|RoleSpecific|CrossRole) ;;
+              *) echo "  ERROR: Invalid layer: $layer"; ERRORS=$((ERRORS + 1)) ;;
+            esac
+
+            # Check handoff has creates_handoff field
+            if ! grep -q "creates_handoff:" "$file"; then
+              echo "  ERROR: Missing handoff field: creates_handoff"
+              ERRORS=$((ERRORS + 1))
+            fi
+
+            echo "  Done."
+          done
+
+          if [ $ERRORS -gt 0 ]; then
+            echo ""
+            echo "FAILED: $ERRORS validation error(s) found"
+            exit 1
+          fi
+
+          echo ""
+          echo "All skill definitions are valid!"
